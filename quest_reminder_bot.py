@@ -84,6 +84,25 @@ class Database:
         with self.connect() as db:
             db.execute("INSERT INTO user_state(user_id,quest_id,claimed,dm_remind) VALUES(?,?,1,0) ON CONFLICT(user_id,quest_id) DO UPDATE SET claimed=1,dm_remind=0", (user_id, quest_id))
 
+    def due_dms(self, window, now):
+        hours = 48 if window == "48h" else 24
+        with self.connect() as db:
+            return db.execute(
+                f"""SELECT u.user_id,u.quest_id,q.title,q.reward_type,q.reward_detail,
+                           q.task_summary,q.quest_url,q.expires_at
+                    FROM user_state u JOIN quests q ON q.id=u.quest_id
+                    WHERE u.dm_remind=1 AND u.claimed=0 AND u.dm_{window}=0
+                      AND q.expires_at>? AND q.expires_at<=?""",
+                (now, now + hours * 3600),
+            ).fetchall()
+
+    def mark_dm(self, user_id, quest_id, window):
+        with self.connect() as db:
+            db.execute(
+                f"UPDATE user_state SET dm_{window}=1 WHERE user_id=? AND quest_id=?",
+                (user_id, quest_id),
+            )
+
 
 def expiry(raw: str) -> int:
     text = raw.strip()
@@ -208,6 +227,27 @@ class QuestBot(commands.Bot):
             for q in self.db.due(window, now):
                 await self.broadcast(f"Expiring soon! **{q['title']}** ends in under **{label}** (<t:{q['expires_at']}:R>).", q)
                 self.db.mark_alert(q["id"], window)
+            for row in self.db.due_dms(window, now):
+                user = self.get_user(row["user_id"])
+                if user is None:
+                    try:
+                        user = await self.fetch_user(row["user_id"])
+                    except discord.HTTPException:
+                        log.warning("Could not fetch user %s for quest reminder", row["user_id"])
+                        continue
+                try:
+                    await user.send(
+                        f"Reminder: **{row['title']}** expires in under **{label}** "
+                        f"(<t:{row['expires_at']}:R>).",
+                        embed=embed(row, f"Expiring in under {label}"),
+                    )
+                except discord.Forbidden:
+                    log.info("Could not DM user %s; reminders disabled for this quest", row["user_id"])
+                    self.db.mark_dm(row["user_id"], row["quest_id"], window)
+                except discord.HTTPException as exc:
+                    log.warning("Failed to send quest reminder to user %s: %s", row["user_id"], exc)
+                else:
+                    self.db.mark_dm(row["user_id"], row["quest_id"], window)
 
     @alert_loop.before_loop
     async def before_alerts(self):
