@@ -1,0 +1,13 @@
+{
+  "quests": [
+    {
+      "id": "discord-orbs-sample-2026-12",
+      "title": "Play Featured Game for 15 Minutes",
+      "reward_type": "Orbs",
+      "reward_detail": "700 Orbs",
+      "task_summary": "Accept the quest in Discord Discover > Quests, play for 15 minutes, and claim your Orbs before it expires.",
+      "expires_at": "2026-12-25T23:59:00Z",
+      "quest_url": "https://discord.com/discovery/quests"
+    }
+  ]
+}
